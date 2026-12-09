@@ -108,6 +108,7 @@ func main() {
 	promptFile := flag.String("prompt-file", "", "Path to custom prompt system instruction file")
 	contextFile := flag.String("context-file", getEnv("CONTEXT_FILE", "FORGEJO_CONTEXT_FILE"), "Path or comma-separated paths to reference documents")
 	contextGlob := flag.String("context-glob", getEnv("CONTEXT_GLOB", "FORGEJO_CONTEXT_GLOB"), "Glob pattern or comma-separated patterns for reference documents")
+	gitFlavor := flag.String("git-flavor", getEnv("GIT_FLAVOR", "FORGEJO_GIT_FLAVOR", "REPO_FLAVOR"), "Git forge flavor: auto, github, forgejo, gitea, gitlab, bitbucket")
 	forgejoToken := flag.String("forgejo-token", getEnv("FORGEJO_TOKEN", "GITHUB_TOKEN"), "Forgejo API Token")
 	serverURL := flag.String("forgejo-server-url", getEnv("FORGEJO_SERVER_URL", "GITHUB_SERVER_URL"), "Forgejo Server Base URL")
 	repository := flag.String("repository", getEnv("FORGEJO_REPOSITORY", "GITHUB_REPOSITORY"), "Repository owner/repo")
@@ -206,7 +207,8 @@ func main() {
 	logger.EndGroup()
 
 	logger.StartGroup("Target Diff & Context Assembly")
-	forgejoCli := client.NewForgejoClient(*serverURL, *forgejoToken)
+	forgejoCli := client.NewForgejoClient(*serverURL, *forgejoToken, *gitFlavor)
+	logger.Info("Git service client initialized (flavor: %s, base URL: %s)", forgejoCli.GetFlavor(), forgejoCli.BaseURL)
 
 	var diff string
 	var contextRef string

@@ -9,6 +9,49 @@ import (
 	"strings"
 )
 
+// GitFlavor represents the type of git forge / service.
+type GitFlavor string
+
+const (
+	FlavorAuto     GitFlavor = "auto"
+	FlavorGitHub   GitFlavor = "github"
+	FlavorForgejo  GitFlavor = "forgejo"
+	FlavorGitea    GitFlavor = "gitea"
+	FlavorGitLab   GitFlavor = "gitlab"
+	FlavorBitbucket GitFlavor = "bitbucket"
+)
+
+// ParseGitFlavor normalizes a string into a GitFlavor.
+func ParseGitFlavor(flavorStr, serverURL string) GitFlavor {
+	f := strings.ToLower(strings.TrimSpace(flavorStr))
+	switch f {
+	case "github", "gh":
+		return FlavorGitHub
+	case "forgejo":
+		return FlavorForgejo
+	case "gitea":
+		return FlavorGitea
+	case "gitlab", "gl":
+		return FlavorGitLab
+	case "bitbucket", "atlassian", "stash":
+		return FlavorBitbucket
+	case "auto", "":
+		s := strings.ToLower(serverURL)
+		if strings.Contains(s, "github.com") || s == "" {
+			return FlavorGitHub
+		}
+		if strings.Contains(s, "gitlab") {
+			return FlavorGitLab
+		}
+		if strings.Contains(s, "bitbucket") || strings.Contains(s, "atlassian") {
+			return FlavorBitbucket
+		}
+		return FlavorForgejo
+	default:
+		return GitFlavor(f)
+	}
+}
+
 type ForgejoClient interface {
 	GetPRDiff(owner, repo string, prNumber int) (string, error)
 	GetCommitDiff(owner, repo, ref string) (string, error)
@@ -16,6 +59,7 @@ type ForgejoClient interface {
 	PostPRComment(owner, repo string, prNumber int, body string) error
 	PostPRInlineComment(owner, repo string, prNumber int, body, commitSHA, filepath string, line int) error
 	GetPRComments(owner, repo string, prNumber int) ([]PRComment, error)
+	GetFlavor() GitFlavor
 }
 
 type PRComment struct {
@@ -35,28 +79,42 @@ type User struct {
 type HTTPForgejoClient struct {
 	BaseURL    string
 	Token      string
-	IsGitHub   bool
+	Flavor     GitFlavor
 	HTTPClient *http.Client
 }
 
-func NewForgejoClient(baseURL, token string) *HTTPForgejoClient {
+func NewForgejoClient(baseURL, token string, flavor ...string) *HTTPForgejoClient {
 	baseURL = strings.TrimRight(baseURL, "/")
-	isGitHub := strings.Contains(strings.ToLower(baseURL), "github.com") || baseURL == "" || baseURL == "https://api.github.com"
-	if isGitHub && !strings.Contains(baseURL, "api.github.com") {
+
+	var flavorStr string
+	if len(flavor) > 0 {
+		flavorStr = flavor[0]
+	}
+
+	detectedFlavor := ParseGitFlavor(flavorStr, baseURL)
+	if detectedFlavor == FlavorGitHub && !strings.Contains(baseURL, "api.github.com") && (baseURL == "" || strings.Contains(baseURL, "github.com")) {
 		baseURL = "https://api.github.com"
 	}
 
 	return &HTTPForgejoClient{
 		BaseURL:    baseURL,
 		Token:      token,
-		IsGitHub:   isGitHub,
+		Flavor:     detectedFlavor,
 		HTTPClient: &http.Client{},
 	}
 }
 
+func (c *HTTPForgejoClient) GetFlavor() GitFlavor {
+	return c.Flavor
+}
+
+func (c *HTTPForgejoClient) isGitHub() bool {
+	return c.Flavor == FlavorGitHub
+}
+
 func (c *HTTPForgejoClient) doRequest(req *http.Request) ([]byte, error) {
 	if c.Token != "" {
-		if c.IsGitHub {
+		if c.isGitHub() {
 			req.Header.Set("Authorization", "Bearer "+c.Token)
 		} else {
 			req.Header.Set("Authorization", "token "+c.Token)
@@ -86,7 +144,7 @@ func (c *HTTPForgejoClient) doRequest(req *http.Request) ([]byte, error) {
 
 func (c *HTTPForgejoClient) GetPRDiff(owner, repo string, prNumber int) (string, error) {
 	var url string
-	if c.IsGitHub {
+	if c.isGitHub() {
 		url = fmt.Sprintf("%s/repos/%s/%s/pulls/%d", c.BaseURL, owner, repo, prNumber)
 	} else {
 		url = fmt.Sprintf("%s/api/v1/repos/%s/%s/pulls/%d.diff", c.BaseURL, owner, repo, prNumber)
@@ -96,7 +154,7 @@ func (c *HTTPForgejoClient) GetPRDiff(owner, repo string, prNumber int) (string,
 	if err != nil {
 		return "", err
 	}
-	if c.IsGitHub {
+	if c.isGitHub() {
 		req.Header.Set("Accept", "application/vnd.github.v3.diff")
 	}
 
@@ -109,7 +167,7 @@ func (c *HTTPForgejoClient) GetPRDiff(owner, repo string, prNumber int) (string,
 
 func (c *HTTPForgejoClient) GetCommitDiff(owner, repo, ref string) (string, error) {
 	var url string
-	if c.IsGitHub {
+	if c.isGitHub() {
 		url = fmt.Sprintf("%s/repos/%s/%s/commits/%s", c.BaseURL, owner, repo, ref)
 	} else {
 		url = fmt.Sprintf("%s/api/v1/repos/%s/%s/git/commits/%s.diff", c.BaseURL, owner, repo, ref)
@@ -119,12 +177,12 @@ func (c *HTTPForgejoClient) GetCommitDiff(owner, repo, ref string) (string, erro
 	if err != nil {
 		return "", err
 	}
-	if c.IsGitHub {
+	if c.isGitHub() {
 		req.Header.Set("Accept", "application/vnd.github.v3.diff")
 	}
 
 	bytesResp, err := c.doRequest(req)
-	if err != nil && !c.IsGitHub {
+	if err != nil && !c.isGitHub() {
 		// Fall back to /commits/{ref}.diff if /git/commits/{ref}.diff is not available on older Forgejo
 		fallbackURL := fmt.Sprintf("%s/api/v1/repos/%s/%s/commits/%s.diff", c.BaseURL, owner, repo, ref)
 		fallbackReq, fallbackErr := http.NewRequest("GET", fallbackURL, nil)
@@ -140,7 +198,7 @@ func (c *HTTPForgejoClient) GetCommitDiff(owner, repo, ref string) (string, erro
 
 func (c *HTTPForgejoClient) GetPRFileContent(owner, repo, ref, filepath string) (string, error) {
 	var url string
-	if c.IsGitHub {
+	if c.isGitHub() {
 		url = fmt.Sprintf("%s/repos/%s/%s/contents/%s?ref=%s", c.BaseURL, owner, repo, filepath, ref)
 	} else {
 		url = fmt.Sprintf("%s/api/v1/repos/%s/%s/raw/%s/%s", c.BaseURL, owner, repo, ref, filepath)
@@ -150,7 +208,7 @@ func (c *HTTPForgejoClient) GetPRFileContent(owner, repo, ref, filepath string) 
 	if err != nil {
 		return "", err
 	}
-	if c.IsGitHub {
+	if c.isGitHub() {
 		req.Header.Set("Accept", "application/vnd.github.v3.raw")
 	}
 
@@ -163,7 +221,7 @@ func (c *HTTPForgejoClient) GetPRFileContent(owner, repo, ref, filepath string) 
 
 func (c *HTTPForgejoClient) PostPRComment(owner, repo string, prNumber int, body string) error {
 	var url string
-	if c.IsGitHub {
+	if c.isGitHub() {
 		url = fmt.Sprintf("%s/repos/%s/%s/issues/%d/comments", c.BaseURL, owner, repo, prNumber)
 	} else {
 		url = fmt.Sprintf("%s/api/v1/repos/%s/%s/issues/%d/comments", c.BaseURL, owner, repo, prNumber)
@@ -184,7 +242,7 @@ func (c *HTTPForgejoClient) PostPRComment(owner, repo string, prNumber int, body
 type createReviewCommentReq struct {
 	Body     string `json:"body"`
 	Path     string `json:"path"`
-	NewLine  int    `json:"new_position,omitempty"` // Forgejo
+	NewLine  int    `json:"new_position,omitempty"` // Forgejo / Gitea
 	Line     int    `json:"line,omitempty"`         // GitHub
 	Side     string `json:"side,omitempty"`         // GitHub
 	CommitID string `json:"commit_id"`
@@ -192,7 +250,7 @@ type createReviewCommentReq struct {
 
 func (c *HTTPForgejoClient) PostPRInlineComment(owner, repo string, prNumber int, body, commitSHA, filepath string, line int) error {
 	var url string
-	if c.IsGitHub {
+	if c.isGitHub() {
 		url = fmt.Sprintf("%s/repos/%s/%s/pulls/%d/comments", c.BaseURL, owner, repo, prNumber)
 	} else {
 		url = fmt.Sprintf("%s/api/v1/repos/%s/%s/pulls/%d/reviews/comments", c.BaseURL, owner, repo, prNumber)
@@ -203,7 +261,7 @@ func (c *HTTPForgejoClient) PostPRInlineComment(owner, repo string, prNumber int
 		Path:     filepath,
 		CommitID: commitSHA,
 	}
-	if c.IsGitHub {
+	if c.isGitHub() {
 		payload.Line = line
 		payload.Side = "RIGHT"
 	} else {
@@ -223,7 +281,7 @@ func (c *HTTPForgejoClient) PostPRInlineComment(owner, repo string, prNumber int
 
 func (c *HTTPForgejoClient) GetPRComments(owner, repo string, prNumber int) ([]PRComment, error) {
 	var url string
-	if c.IsGitHub {
+	if c.isGitHub() {
 		url = fmt.Sprintf("%s/repos/%s/%s/issues/%d/comments", c.BaseURL, owner, repo, prNumber)
 	} else {
 		url = fmt.Sprintf("%s/api/v1/repos/%s/%s/issues/%d/comments", c.BaseURL, owner, repo, prNumber)

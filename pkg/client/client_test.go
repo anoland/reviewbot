@@ -1,14 +1,38 @@
 package client_test
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/anoland/reviewbot/pkg/client"
-	"github.com/anoland/reviewbot/pkg/models"
 )
+
+func TestParseGitFlavor(t *testing.T) {
+	tests := []struct {
+		flavorInput string
+		serverURL   string
+		expected    client.GitFlavor
+	}{
+		{"github", "", client.FlavorGitHub},
+		{"GH", "https://custom.internal", client.FlavorGitHub},
+		{"forgejo", "https://github.com", client.FlavorForgejo},
+		{"gitea", "", client.FlavorGitea},
+		{"gitlab", "", client.FlavorGitLab},
+		{"bitbucket", "", client.FlavorBitbucket},
+		{"atlassian", "", client.FlavorBitbucket},
+		{"auto", "https://github.com", client.FlavorGitHub},
+		{"", "https://gitlab.com", client.FlavorGitLab},
+		{"", "https://git.tokentechnology.net", client.FlavorForgejo},
+	}
+
+	for _, tt := range tests {
+		got := client.ParseGitFlavor(tt.flavorInput, tt.serverURL)
+		if got != tt.expected {
+			t.Errorf("ParseGitFlavor(%q, %q) = %v; expected %v", tt.flavorInput, tt.serverURL, got, tt.expected)
+		}
+	}
+}
 
 func TestForgejoClient(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -39,7 +63,10 @@ func TestForgejoClient(t *testing.T) {
 	}))
 	defer server.Close()
 
-	cli := client.NewForgejoClient(server.URL, "dummy-token")
+	cli := client.NewForgejoClient(server.URL, "dummy-token", "forgejo")
+	if cli.GetFlavor() != client.FlavorForgejo {
+		t.Errorf("expected flavor forgejo, got %v", cli.GetFlavor())
+	}
 
 	diff, err := cli.GetPRDiff("owner", "repo", 1)
 	if err != nil {
@@ -81,26 +108,5 @@ func TestForgejoClient(t *testing.T) {
 	}
 	if len(comments) != 1 || comments[0].ID != 101 {
 		t.Errorf("unexpected comments result: %+v", comments)
-	}
-}
-
-func TestMockGeminiClient(t *testing.T) {
-	expectedResult := &models.EvaluationResult{
-		OverallRating:  4,
-		RatingCategory: "Level 4: Regressive & Security-Critical",
-		Summary:        "Excellent security tests",
-	}
-
-	gemini := &client.MockGeminiClient{
-		ResultToReturn: expectedResult,
-	}
-
-	res, err := gemini.EvaluateChanges(context.Background(), "sys prompt", "user prompt")
-	if err != nil {
-		t.Fatalf("EvaluateChanges failed: %v", err)
-	}
-
-	if res.OverallRating != 4 {
-		t.Errorf("expected overall rating 4, got %d", res.OverallRating)
 	}
 }

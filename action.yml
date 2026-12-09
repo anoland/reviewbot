@@ -9,6 +9,10 @@ inputs:
   forgejo_token:
     description: 'Forgejo / GitHub Access Token'
     required: true
+  git_flavor:
+    description: 'Git service flavor: auto, github, forgejo, gitea, gitlab, or bitbucket'
+    required: false
+    default: 'auto'
   custom_prompt_path:
     description: 'Optional path to custom system instruction prompt markdown file'
     required: false
@@ -62,6 +66,8 @@ runs:
     - '${{ inputs.gemini_api_key }}'
     - '--forgejo-token'
     - '${{ inputs.forgejo_token }}'
+    - '--git-flavor'
+    - '${{ inputs.git_flavor }}'
     - '--prompt-file'
     - '${{ inputs.custom_prompt_path }}'
     - '--context-file'

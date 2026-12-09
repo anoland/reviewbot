@@ -60,26 +60,42 @@ diff --git a/pkg/auth/login_test.go b/pkg/auth/login_test.go
 
 func TestLoadContextFiles(t *testing.T) {
 	tmpDir := t.TempDir()
+	subDir := filepath.Join(tmpDir, "docs", "adr")
+	if err := os.MkdirAll(subDir, 0755); err != nil {
+		t.Fatalf("failed to create subDir: %v", err)
+	}
+
 	file1 := filepath.Join(tmpDir, "SYSTEM_DESIGN.md")
-	file2 := filepath.Join(tmpDir, "ADR-001.md")
+	file2 := filepath.Join(tmpDir, "TECH_STACK.md")
+	file3 := filepath.Join(subDir, "ADR-001.md")
 
 	if err := os.WriteFile(file1, []byte("# System Design\nCore specs."), 0644); err != nil {
 		t.Fatalf("failed to create temp file1: %v", err)
 	}
-	if err := os.WriteFile(file2, []byte("# ADR 001\nDecision details."), 0644); err != nil {
+	if err := os.WriteFile(file2, []byte("# Tech Stack\nGo 1.22"), 0644); err != nil {
 		t.Fatalf("failed to create temp file2: %v", err)
 	}
+	if err := os.WriteFile(file3, []byte("# ADR 001\nDecision details."), 0644); err != nil {
+		t.Fatalf("failed to create temp file3: %v", err)
+	}
 
-	// Test single file
-	docs, err := evaluator.LoadContextFiles(file1, "")
+	// 1. Test single and comma-separated files
+	multiFiles := file1 + "," + file2
+	docs, err := evaluator.LoadContextFiles(multiFiles, "")
 	if err != nil {
 		t.Fatalf("LoadContextFiles failed: %v", err)
 	}
-	if len(docs) != 1 || docs[0].Path != file1 {
-		t.Errorf("expected 1 doc with path %s, got %+v", file1, docs)
+	if len(docs) != 2 {
+		t.Errorf("expected 2 docs from comma-separated list, got %d", len(docs))
 	}
 
-	// Test glob pattern
+	// 2. Test non-existent file error
+	_, err = evaluator.LoadContextFiles(filepath.Join(tmpDir, "non_existent.md"), "")
+	if err == nil {
+		t.Errorf("expected error for non-existent file, got nil")
+	}
+
+	// 3. Test standard glob pattern
 	globPattern := filepath.Join(tmpDir, "*.md")
 	docsGlob, err := evaluator.LoadContextFiles("", globPattern)
 	if err != nil {
@@ -89,7 +105,20 @@ func TestLoadContextFiles(t *testing.T) {
 		t.Errorf("expected 2 docs from glob, got %d", len(docsGlob))
 	}
 
-	// Test combined in AnalysisContext and BuildUserPrompt
+	// 4. Test recursive globbing (**/*.md)
+	cwd, _ := os.Getwd()
+	_ = os.Chdir(tmpDir)
+	defer func() { _ = os.Chdir(cwd) }()
+
+	docsRecursive, err := evaluator.LoadContextFiles("", "**/*.md")
+	if err != nil {
+		t.Fatalf("LoadContextFiles recursive glob failed: %v", err)
+	}
+	if len(docsRecursive) < 3 {
+		t.Errorf("expected at least 3 docs from recursive glob, got %d", len(docsRecursive))
+	}
+
+	// 5. Test combined in AnalysisContext and BuildUserPrompt
 	ctx := &evaluator.AnalysisContext{
 		ContextFiles: docsGlob,
 	}

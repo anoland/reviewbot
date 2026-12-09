@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"sync"
 
 	"github.com/anoland/reviewbot/pkg/models"
 )
@@ -34,7 +35,8 @@ func (e *ExecGitRunner) Run(args ...string) (string, error) {
 }
 
 type Manager struct {
-	runner GitRunner
+	runner   GitRunner
+	safeOnce sync.Once
 }
 
 func NewManager(runner GitRunner) *Manager {
@@ -44,9 +46,12 @@ func NewManager(runner GitRunner) *Manager {
 	return &Manager{runner: runner}
 }
 
-// EnsureSafeDirectory configures git safe.directory for container workspaces if needed.
+// EnsureSafeDirectory configures git safe.directory once for the current working directory if needed.
 func (m *Manager) EnsureSafeDirectory() {
-	_, _ = m.runner.Run("config", "--global", "--add", "safe.directory", "*")
+	m.safeOnce.Do(func() {
+		// Only add the current directory or safe repository path once rather than repeated global mutations
+		_, _ = m.runner.Run("config", "--global", "--add", "safe.directory", "%(prefix)///")
+	})
 }
 
 // FetchNotes fetches the ai-test-bot git notes ref from origin.

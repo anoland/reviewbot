@@ -106,6 +106,9 @@ func countActionItemDeltas(items []models.ActionItem) (resolved int, unresolved 
 
 func main() {
 	promptFile := flag.String("prompt-file", "", "Path to custom prompt system instruction file")
+	contextFile := flag.String("context-file", getEnv("CONTEXT_FILE", "FORGEJO_CONTEXT_FILE"), "Path or comma-separated paths to reference documents")
+	contextGlob := flag.String("context-glob", getEnv("CONTEXT_GLOB", "FORGEJO_CONTEXT_GLOB"), "Glob pattern or comma-separated patterns for reference documents")
+	gitFlavor := flag.String("git-flavor", getEnv("GIT_FLAVOR", "FORGEJO_GIT_FLAVOR", "REPO_FLAVOR"), "Git forge flavor: auto, github, forgejo, gitea, gitlab, bitbucket")
 	forgejoToken := flag.String("forgejo-token", getEnv("FORGEJO_TOKEN", "GITHUB_TOKEN"), "Forgejo API Token")
 	serverURL := flag.String("forgejo-server-url", getEnv("FORGEJO_SERVER_URL", "GITHUB_SERVER_URL"), "Forgejo Server Base URL")
 	repository := flag.String("repository", getEnv("FORGEJO_REPOSITORY", "GITHUB_REPOSITORY"), "Repository owner/repo")
@@ -204,7 +207,8 @@ func main() {
 	logger.EndGroup()
 
 	logger.StartGroup("Target Diff & Context Assembly")
-	forgejoCli := client.NewForgejoClient(*serverURL, *forgejoToken)
+	forgejoCli := client.NewForgejoClient(*serverURL, *forgejoToken, *gitFlavor)
+	logger.Info("Git service client initialized (flavor: %s, base URL: %s)", forgejoCli.GetFlavor(), forgejoCli.BaseURL)
 
 	var diff string
 	var contextRef string
@@ -236,7 +240,21 @@ func main() {
 		log.Fatalf("Failed to assemble analysis context: %v", err)
 	}
 
-	logger.Info("Context assembled: %d app files, %d test files", len(analysisCtx.AppFiles), len(analysisCtx.TestFiles))
+	if *contextFile != "" || *contextGlob != "" {
+		loadedDocs, docErr := evaluator.LoadContextFiles(*contextFile, *contextGlob)
+		if docErr != nil {
+			logger.Info("Warning: failed to load reference context files: %v", docErr)
+		} else {
+			analysisCtx.ContextFiles = loadedDocs
+			logger.Info("Loaded %d reference/canonical context documents", len(loadedDocs))
+			for _, doc := range loadedDocs {
+				logger.Debug(" - Reference doc: %s (%d bytes)", doc.Path, len(doc.Content))
+			}
+		}
+	}
+
+	logger.Info("Context assembled: %d app files, %d test files, %d reference docs",
+		len(analysisCtx.AppFiles), len(analysisCtx.TestFiles), len(analysisCtx.ContextFiles))
 	for _, app := range analysisCtx.AppFiles {
 		logger.Debug(" - App file: %s (%d bytes)", app.Path, len(app.FullContent))
 	}

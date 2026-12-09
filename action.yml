@@ -9,8 +9,20 @@ inputs:
   forgejo_token:
     description: 'Forgejo / GitHub Access Token'
     required: true
+  git_flavor:
+    description: 'Git service flavor: auto, github, forgejo, gitea, gitlab, or bitbucket'
+    required: false
+    default: 'auto'
   custom_prompt_path:
     description: 'Optional path to custom system instruction prompt markdown file'
+    required: false
+    default: ''
+  context_file:
+    description: 'Optional path or comma-separated paths to canonical reference documents (e.g., SYSTEM_DESIGN.md)'
+    required: false
+    default: ''
+  context_glob:
+    description: 'Optional glob pattern or comma-separated patterns for reference files (e.g., docs/adr/*.md)'
     required: false
     default: ''
   ref:
@@ -54,8 +66,14 @@ runs:
     - '${{ inputs.gemini_api_key }}'
     - '--forgejo-token'
     - '${{ inputs.forgejo_token }}'
+    - '--git-flavor'
+    - '${{ inputs.git_flavor }}'
     - '--prompt-file'
     - '${{ inputs.custom_prompt_path }}'
+    - '--context-file'
+    - '${{ inputs.context_file }}'
+    - '--context-glob'
+    - '${{ inputs.context_glob }}'
     - '--ref'
     - '${{ inputs.ref }}'
     - '--pr-number'

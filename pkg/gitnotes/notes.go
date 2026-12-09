@@ -48,79 +48,73 @@ func NewManager(runner GitRunner) *Manager {
 func (m *Manager) FetchNotes() error {
 	_, err := m.runner.Run("fetch", "origin", fmt.Sprintf("%s:%s", NotesRef, NotesRef))
 	if err != nil {
-		// Non-zero exit is expected if notes ref does not exist yet on origin
-		return nil
+		return err
 	}
 	return nil
 }
 
-// ReadState reads and unmarshals the JSON state attached to the given commit SHA.
+// ReadState reads the evaluation state for a specific commit SHA.
 func (m *Manager) ReadState(commitSHA string) (*models.State, error) {
-	if commitSHA == "" {
-		return nil, fmt.Errorf("commit SHA cannot be empty")
-	}
-
-	out, err := m.runner.Run("notes", fmt.Sprintf("--ref=%s", NotesRef), "show", commitSHA)
+	noteOutput, err := m.runner.Run("notes", fmt.Sprintf("--ref=%s", NotesRef), "show", commitSHA)
 	if err != nil {
-		return nil, fmt.Errorf("no git notes state found for commit %s: %w", commitSHA, err)
+		return nil, fmt.Errorf("no git note found for commit %s: %w", commitSHA, err)
 	}
 
-	return models.FromJSON(out)
+	state, err := models.FromJSON(noteOutput)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse git note JSON for commit %s: %w", commitSHA, err)
+	}
+
+	return state, nil
 }
 
-// ReadPriorState walks back commit history from commitSHA to find the most recent prior git note.
+// ReadPriorState inspects git parent commits to find the latest valid prior evaluation state.
 func (m *Manager) ReadPriorState(commitSHA string) (*models.State, error) {
-	if commitSHA == "" {
-		commitSHA = "HEAD"
+	// Fetch parent commit history (up to last 15 commits)
+	revListOutput, err := m.runner.Run("rev-list", "--max-count=15", fmt.Sprintf("%s^", commitSHA))
+	if err != nil {
+		return nil, fmt.Errorf("failed to traverse git log for parent commits of %s: %w", commitSHA, err)
 	}
 
-	// Retrieve list of parent commit SHAs
-	out, err := m.runner.Run("rev-list", fmt.Sprintf("%s~1", commitSHA), "-n", "10")
-	if err != nil || strings.TrimSpace(out) == "" {
-		return nil, fmt.Errorf("no prior commits found before %s", commitSHA)
-	}
-
-	parentSHAs := strings.Split(strings.TrimSpace(out), "\n")
-	for _, sha := range parentSHAs {
-		sha = strings.TrimSpace(sha)
-		if sha == "" {
+	parentSHAs := strings.Split(revListOutput, "\n")
+	for _, parent := range parentSHAs {
+		parent = strings.TrimSpace(parent)
+		if parent == "" {
 			continue
 		}
-		state, err := m.ReadState(sha)
-		if err == nil && state != nil {
+		if state, err := m.ReadState(parent); err == nil && state != nil {
 			return state, nil
 		}
 	}
 
-	return nil, fmt.Errorf("no prior git notes state found in history before %s", commitSHA)
+	return nil, fmt.Errorf("no prior state found in git notes for ancestors of %s", commitSHA)
 }
 
-// WriteState marshals the state to JSON, attaches it to commitSHA, and pushes to origin.
+// WriteState writes the state struct as JSON to git notes on commitSHA and pushes to origin.
 func (m *Manager) WriteState(commitSHA string, state *models.State) error {
-	if commitSHA == "" {
-		return fmt.Errorf("commit SHA cannot be empty")
-	}
-
-	jsonStr, err := state.ToJSON()
+	stateJSON, err := state.ToJSON()
 	if err != nil {
-		return fmt.Errorf("failed to marshal state: %w", err)
+		return fmt.Errorf("failed to serialize state to JSON: %w", err)
 	}
 
-	// Set bot git committer/author identity environment
 	_, err = m.runner.Run(
 		"-c", fmt.Sprintf("user.name=%s", BotAuthorName),
 		"-c", fmt.Sprintf("user.email=%s", BotEmail),
-		"notes", fmt.Sprintf("--ref=%s", NotesRef),
-		"add", "-f", "-m", jsonStr, commitSHA,
+		"notes",
+		fmt.Sprintf("--ref=%s", NotesRef),
+		"add",
+		"-f",
+		"-m",
+		stateJSON,
+		commitSHA,
 	)
 	if err != nil {
 		return fmt.Errorf("failed to add git note to commit %s: %w", commitSHA, err)
 	}
 
-	// Push notes ref to origin
-	_, err = m.runner.Run("push", "origin", NotesRef)
+	_, err = m.runner.Run("push", "origin", fmt.Sprintf("%s:%s", NotesRef, NotesRef))
 	if err != nil {
-		return fmt.Errorf("failed to push git notes ref to origin: %w", err)
+		return fmt.Errorf("failed to push git notes to origin: %w", err)
 	}
 
 	return nil

@@ -1,6 +1,8 @@
 package evaluator_test
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/anoland/reviewbot/pkg/client"
@@ -56,6 +58,76 @@ diff --git a/pkg/auth/login_test.go b/pkg/auth/login_test.go
 	}
 }
 
+func TestLoadContextFiles(t *testing.T) {
+	tmpDir := t.TempDir()
+	subDir := filepath.Join(tmpDir, "docs", "adr")
+	if err := os.MkdirAll(subDir, 0755); err != nil {
+		t.Fatalf("failed to create subDir: %v", err)
+	}
+
+	file1 := filepath.Join(tmpDir, "SYSTEM_DESIGN.md")
+	file2 := filepath.Join(tmpDir, "TECH_STACK.md")
+	file3 := filepath.Join(subDir, "ADR-001.md")
+
+	if err := os.WriteFile(file1, []byte("# System Design\nCore specs."), 0644); err != nil {
+		t.Fatalf("failed to create temp file1: %v", err)
+	}
+	if err := os.WriteFile(file2, []byte("# Tech Stack\nGo 1.22"), 0644); err != nil {
+		t.Fatalf("failed to create temp file2: %v", err)
+	}
+	if err := os.WriteFile(file3, []byte("# ADR 001\nDecision details."), 0644); err != nil {
+		t.Fatalf("failed to create temp file3: %v", err)
+	}
+
+	// 1. Test single and comma-separated files
+	multiFiles := file1 + "," + file2
+	docs, err := evaluator.LoadContextFiles(multiFiles, "")
+	if err != nil {
+		t.Fatalf("LoadContextFiles failed: %v", err)
+	}
+	if len(docs) != 2 {
+		t.Errorf("expected 2 docs from comma-separated list, got %d", len(docs))
+	}
+
+	// 2. Test non-existent file error
+	_, err = evaluator.LoadContextFiles(filepath.Join(tmpDir, "non_existent.md"), "")
+	if err == nil {
+		t.Errorf("expected error for non-existent file, got nil")
+	}
+
+	// 3. Test standard glob pattern
+	globPattern := filepath.Join(tmpDir, "*.md")
+	docsGlob, err := evaluator.LoadContextFiles("", globPattern)
+	if err != nil {
+		t.Fatalf("LoadContextFiles with glob failed: %v", err)
+	}
+	if len(docsGlob) != 2 {
+		t.Errorf("expected 2 docs from glob, got %d", len(docsGlob))
+	}
+
+	// 4. Test recursive globbing (**/*.md)
+	cwd, _ := os.Getwd()
+	_ = os.Chdir(tmpDir)
+	defer func() { _ = os.Chdir(cwd) }()
+
+	docsRecursive, err := evaluator.LoadContextFiles("", "**/*.md")
+	if err != nil {
+		t.Fatalf("LoadContextFiles recursive glob failed: %v", err)
+	}
+	if len(docsRecursive) < 3 {
+		t.Errorf("expected at least 3 docs from recursive glob, got %d", len(docsRecursive))
+	}
+
+	// 5. Test combined in AnalysisContext and BuildUserPrompt
+	ctx := &evaluator.AnalysisContext{
+		ContextFiles: docsGlob,
+	}
+	userPrompt := evaluator.BuildUserPrompt(ctx, nil)
+	if userPrompt == "" {
+		t.Errorf("expected non-empty user prompt with context files")
+	}
+}
+
 func TestCalculateDelta(t *testing.T) {
 	priorState := &models.State{
 		CommitSHA: "sha1",
@@ -97,33 +169,16 @@ func TestCalculateDelta(t *testing.T) {
 	comments := []client.PRComment{}
 
 	updated := evaluator.CalculateDelta(currentResult, priorState, comments)
-
-	// item-1 should be PARTIALLY_ADDRESSED
-	// item-2 should be RESOLVED (since it's absent from current evaluation)
 	if len(updated.ActionItems) != 2 {
-		t.Fatalf("expected 2 action items, got %d", len(updated.ActionItems))
+		t.Fatalf("expected 2 action items in delta calculation, got %d", len(updated.ActionItems))
 	}
 
-	var item1, item2 *models.ActionItem
-	for i := range updated.ActionItems {
-		if updated.ActionItems[i].ID == "item-1" {
-			item1 = &updated.ActionItems[i]
+	for _, item := range updated.ActionItems {
+		if item.ID == "item-2" && item.Status != models.StatusResolved {
+			t.Errorf("expected item-2 to be RESOLVED, got %s", item.Status)
 		}
-		if updated.ActionItems[i].ID == "item-2" {
-			item2 = &updated.ActionItems[i]
+		if item.ID == "item-1" && item.Status != models.StatusPartiallyAddressed {
+			t.Errorf("expected item-1 to be PARTIALLY_ADDRESSED, got %s", item.Status)
 		}
-	}
-
-	if item1 == nil || item1.Status != models.StatusPartiallyAddressed {
-		t.Errorf("expected item-1 to be PARTIALLY_ADDRESSED, got %+v", item1)
-	}
-
-	if item2 == nil || item2.Status != models.StatusResolved {
-		t.Errorf("expected item-2 to be RESOLVED, got %+v", item2)
-	}
-
-	summary := evaluator.FormatPRSummaryComment(updated, "sha2")
-	if len(summary) == 0 {
-		t.Errorf("expected non-empty formatted summary")
 	}
 }

@@ -13,26 +13,26 @@ import (
 func TestForgejoClient(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/api/v1/repos/owner/repo/pulls/1/reviews/comments", "/api/v1/repos/owner/repo/pulls/1/comments":
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":103,"body":"Inline comment"}`))
 		case "/api/v1/repos/owner/repo/pulls/1.diff":
 			w.WriteHeader(http.StatusOK)
-			w.Write([]byte("diff --git a/main.go b/main.go\n--- a/main.go\n+++ b/main.go\n@@ -1 +1 @@\n-old\n+new"))
+			_, _ = w.Write([]byte("diff --git a/main.go b/main.go\n--- a/main.go\n+++ b/main.go\n@@ -1 +1 @@\n-old\n+new"))
 		case "/api/v1/repos/owner/repo/git/commits/main.diff":
 			w.WriteHeader(http.StatusOK)
-			w.Write([]byte("diff --git a/main.go b/main.go\n--- a/main.go\n+++ b/main.go\n@@ -1 +1 @@\n-old\n+new"))
+			_, _ = w.Write([]byte("diff --git a/main.go b/main.go\n--- a/main.go\n+++ b/main.go\n@@ -1 +1 @@\n-old\n+new"))
 		case "/api/v1/repos/owner/repo/raw/main/main.go":
 			w.WriteHeader(http.StatusOK)
-			w.Write([]byte("package main\n\nfunc main() {}\n"))
+			_, _ = w.Write([]byte("package main\n\nfunc main() {}\n"))
 		case "/api/v1/repos/owner/repo/issues/1/comments":
 			if r.Method == "GET" {
 				w.WriteHeader(http.StatusOK)
-				w.Write([]byte(`[{"id":101,"body":"Existing comment","user":{"username":"testbot"}}]`))
+				_, _ = w.Write([]byte(`[{"id":101,"body":"Existing comment","user":{"username":"testbot"}}]`))
 			} else if r.Method == "POST" {
 				w.WriteHeader(http.StatusCreated)
-				w.Write([]byte(`{"id":102,"body":"Posted"}`))
+				_, _ = w.Write([]byte(`{"id":102,"body":"Posted"}`))
 			}
-		case "/api/v1/repos/owner/repo/pulls/1/comments":
-			w.WriteHeader(http.StatusCreated)
-			w.Write([]byte(`{"id":103,"body":"Inline comment"}`))
 		default:
 			http.NotFound(w, r)
 		}

@@ -1,0 +1,29 @@
+name: ReviewBot
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  review:
+    name: AI Code & Test Review
+    runs-on: ubuntu-latest
+    if: "!endsWith(github.actor, '[bot]')"
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run ReviewBot Evaluator
+        uses: ./
+        with:
+          gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
+          forgejo_token: ${{ secrets.GITHUB_TOKEN }}
+          log_level: info

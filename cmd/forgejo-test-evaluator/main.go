@@ -69,6 +69,30 @@ func appendStepSummary(summaryReport string) {
 	_, _ = f.WriteString(summaryReport + "\n")
 }
 
+func writeGitHubOutputs(res *models.EvaluationResult, gate evaluator.GateResult) {
+	outputFile := getEnv("GITHUB_OUTPUT", "FORGEJO_OUTPUT")
+	if outputFile == "" {
+		return
+	}
+	f, err := os.OpenFile(outputFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	if err != nil {
+		logger.Debug("Could not open output file %s: %v", outputFile, err)
+		return
+	}
+	defer f.Close()
+
+	outputs := []string{
+		fmt.Sprintf("rating=%d", res.OverallRating),
+		fmt.Sprintf("rating_category=%s", res.RatingCategory),
+		fmt.Sprintf("unresolved_count=%d", gate.UnresolvedCount),
+		fmt.Sprintf("max_severity=%s", gate.MaxSeverity),
+		fmt.Sprintf("gate_passed=%t", gate.Passed),
+	}
+	for _, line := range outputs {
+		_, _ = f.WriteString(line + "\n")
+	}
+}
+
 func countActionItemDeltas(items []models.ActionItem) (resolved int, unresolved int) {
 	for _, it := range items {
 		if strings.EqualFold(string(it.Status), "RESOLVED") {
@@ -90,6 +114,15 @@ func main() {
 	headSHA := flag.String("head-sha", getEnv("FORGEJO_HEAD_SHA", "GITHUB_SHA"), "Head Commit SHA")
 	geminiAPIKey := flag.String("gemini-api-key", getEnv("GEMINI_API_KEY"), "Gemini API Key")
 	logLevel := flag.String("log-level", getEnv("LOG_LEVEL", "FORGEJO_LOG_LEVEL"), "Log level verbosity (none, info, debug)")
+	failOnSeverity := flag.String("fail-on-severity", getEnv("FAIL_ON_SEVERITY", "FORGEJO_FAIL_ON_SEVERITY"), "Fail gate if any unresolved action item meets/exceeds severity: none, LOW, MEDIUM, HIGH, CRITICAL")
+	minRating := flag.Int("min-rating", -1, "Fail gate if overall rating is less than min-rating (-1 or 0-4, default -1 to disable)")
+
+	// Parse minRating from environment if flag wasn't explicitly provided
+	if envMinRating := getEnv("MIN_RATING", "FORGEJO_MIN_RATING"); envMinRating != "" {
+		if parsed, err := strconv.Atoi(envMinRating); err == nil {
+			*minRating = parsed
+		}
+	}
 
 	flag.Parse()
 
@@ -303,7 +336,19 @@ func main() {
 	}
 
 	appendStepSummary(summaryComment)
+
+	gateResult := evaluator.EvaluateGate(updatedResult, evaluator.GateConfig{
+		FailOnSeverity: *failOnSeverity,
+		MinRating:      *minRating,
+	})
+
+	writeGitHubOutputs(updatedResult, gateResult)
 	logger.EndGroup()
+
+	if !gateResult.Passed {
+		logger.Info("Policy gate failed: %s", strings.Join(gateResult.Reasons, "; "))
+		os.Exit(2)
+	}
 
 	logger.Info("Forgejo Test Evaluator completed successfully.")
 }

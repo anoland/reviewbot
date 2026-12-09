@@ -25,6 +25,26 @@ inputs:
     description: 'Log level verbosity: none, info, or debug'
     required: false
     default: 'info'
+  fail_on_severity:
+    description: 'Fail gate if any unresolved action item meets/exceeds severity: none, LOW, MEDIUM, HIGH, CRITICAL'
+    required: false
+    default: 'none'
+  min_rating:
+    description: 'Fail gate if overall rating is less than min_rating (-1 or 0-4, default -1 to disable)'
+    required: false
+    default: '-1'
+
+outputs:
+  rating:
+    description: 'Overall rating score (0-4)'
+  rating_category:
+    description: 'Rating category text'
+  unresolved_count:
+    description: 'Count of unresolved action items'
+  max_severity:
+    description: 'Maximum severity of unresolved action items'
+  gate_passed:
+    description: 'Whether policy failure gates passed (true/false)'
 
 runs:
   using: 'docker'
@@ -42,3 +62,7 @@ runs:
     - '${{ inputs.pr_number }}'
     - '--log-level'
     - '${{ inputs.log_level }}'
+    - '--fail-on-severity'
+    - '${{ inputs.fail_on_severity }}'
+    - '--min-rating'
+    - '${{ inputs.min_rating }}'

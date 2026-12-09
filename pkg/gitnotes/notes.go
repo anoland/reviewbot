@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
-	"sync"
 
 	"github.com/anoland/reviewbot/pkg/models"
 )
@@ -35,8 +34,7 @@ func (e *ExecGitRunner) Run(args ...string) (string, error) {
 }
 
 type Manager struct {
-	runner   GitRunner
-	safeOnce sync.Once
+	runner GitRunner
 }
 
 func NewManager(runner GitRunner) *Manager {
@@ -46,17 +44,8 @@ func NewManager(runner GitRunner) *Manager {
 	return &Manager{runner: runner}
 }
 
-// EnsureSafeDirectory configures git safe.directory once for the current working directory if needed.
-func (m *Manager) EnsureSafeDirectory() {
-	m.safeOnce.Do(func() {
-		// Only add the current directory or safe repository path once rather than repeated global mutations
-		_, _ = m.runner.Run("config", "--global", "--add", "safe.directory", "%(prefix)///")
-	})
-}
-
 // FetchNotes fetches the ai-test-bot git notes ref from origin.
 func (m *Manager) FetchNotes() error {
-	m.EnsureSafeDirectory()
 	_, err := m.runner.Run("fetch", "origin", fmt.Sprintf("%s:%s", NotesRef, NotesRef))
 	if err != nil {
 		return err
@@ -66,7 +55,6 @@ func (m *Manager) FetchNotes() error {
 
 // ReadState reads the evaluation state for a specific commit SHA.
 func (m *Manager) ReadState(commitSHA string) (*models.State, error) {
-	m.EnsureSafeDirectory()
 	noteOutput, err := m.runner.Run("notes", fmt.Sprintf("--ref=%s", NotesRef), "show", commitSHA)
 	if err != nil {
 		return nil, fmt.Errorf("no git note found for commit %s: %w", commitSHA, err)
@@ -82,7 +70,6 @@ func (m *Manager) ReadState(commitSHA string) (*models.State, error) {
 
 // ReadPriorState inspects git parent commits to find the latest valid prior evaluation state.
 func (m *Manager) ReadPriorState(commitSHA string) (*models.State, error) {
-	m.EnsureSafeDirectory()
 	// Fetch parent commit history (up to last 15 commits)
 	revListOutput, err := m.runner.Run("rev-list", "--max-count=15", fmt.Sprintf("%s^", commitSHA))
 	if err != nil {
@@ -105,7 +92,6 @@ func (m *Manager) ReadPriorState(commitSHA string) (*models.State, error) {
 
 // WriteState writes the state struct as JSON to git notes on commitSHA and pushes to origin.
 func (m *Manager) WriteState(commitSHA string, state *models.State) error {
-	m.EnsureSafeDirectory()
 	stateJSON, err := state.ToJSON()
 	if err != nil {
 		return fmt.Errorf("failed to serialize state to JSON: %w", err)

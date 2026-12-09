@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 )
 
@@ -159,9 +160,9 @@ func (c *HTTPForgejoClient) doRequest(req *http.Request) ([]byte, error) {
 func (c *HTTPForgejoClient) GetPRDiff(owner, repo string, prNumber int) (string, error) {
 	var urlStr string
 	if c.isGitHub() {
-		urlStr = fmt.Sprintf("%s/repos/%s/%s/pulls/%d", c.BaseURL, owner, repo, prNumber)
+		urlStr = fmt.Sprintf("%s/repos/%s/%s/pulls/%d", c.BaseURL, url.PathEscape(owner), url.PathEscape(repo), prNumber)
 	} else {
-		urlStr = fmt.Sprintf("%s/api/v1/repos/%s/%s/pulls/%d.diff", c.BaseURL, owner, repo, prNumber)
+		urlStr = fmt.Sprintf("%s/api/v1/repos/%s/%s/pulls/%d.diff", c.BaseURL, url.PathEscape(owner), url.PathEscape(repo), prNumber)
 	}
 
 	req, err := http.NewRequest("GET", urlStr, nil)
@@ -182,9 +183,9 @@ func (c *HTTPForgejoClient) GetPRDiff(owner, repo string, prNumber int) (string,
 func (c *HTTPForgejoClient) GetCommitDiff(owner, repo, ref string) (string, error) {
 	var urlStr string
 	if c.isGitHub() {
-		urlStr = fmt.Sprintf("%s/repos/%s/%s/commits/%s", c.BaseURL, owner, repo, ref)
+		urlStr = fmt.Sprintf("%s/repos/%s/%s/commits/%s", c.BaseURL, url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(ref))
 	} else {
-		urlStr = fmt.Sprintf("%s/api/v1/repos/%s/%s/git/commits/%s.diff", c.BaseURL, owner, repo, ref)
+		urlStr = fmt.Sprintf("%s/api/v1/repos/%s/%s/git/commits/%s.diff", c.BaseURL, url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(ref))
 	}
 
 	req, err := http.NewRequest("GET", urlStr, nil)
@@ -198,7 +199,7 @@ func (c *HTTPForgejoClient) GetCommitDiff(owner, repo, ref string) (string, erro
 	bytesResp, err := c.doRequest(req)
 	if err != nil && !c.isGitHub() {
 		// Fall back to /commits/{ref}.diff if /git/commits/{ref}.diff is not available on older Forgejo
-		fallbackURL := fmt.Sprintf("%s/api/v1/repos/%s/%s/commits/%s.diff", c.BaseURL, owner, repo, ref)
+		fallbackURL := fmt.Sprintf("%s/api/v1/repos/%s/%s/commits/%s.diff", c.BaseURL, url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(ref))
 		fallbackReq, fallbackErr := http.NewRequest("GET", fallbackURL, nil)
 		if fallbackErr == nil {
 			if fbBytes, fbErr := c.doRequest(fallbackReq); fbErr == nil {
@@ -210,12 +211,20 @@ func (c *HTTPForgejoClient) GetCommitDiff(owner, repo, ref string) (string, erro
 	return string(bytesResp), nil
 }
 
+func cleanFilePath(p string) string {
+	cleaned := path.Clean("/" + p)
+	return strings.TrimPrefix(cleaned, "/")
+}
+
 func (c *HTTPForgejoClient) GetPRFileContent(owner, repo, ref, filepath string) (string, error) {
+	safePath := cleanFilePath(filepath)
 	var urlStr string
 	if c.isGitHub() {
-		urlStr = fmt.Sprintf("%s/repos/%s/%s/contents/%s?ref=%s", c.BaseURL, owner, repo, filepath, ref)
+		urlStr = fmt.Sprintf("%s/repos/%s/%s/contents/%s?ref=%s",
+			c.BaseURL, url.PathEscape(owner), url.PathEscape(repo), safePath, url.QueryEscape(ref))
 	} else {
-		urlStr = fmt.Sprintf("%s/api/v1/repos/%s/%s/raw/%s/%s", c.BaseURL, owner, repo, ref, filepath)
+		urlStr = fmt.Sprintf("%s/api/v1/repos/%s/%s/raw/%s/%s",
+			c.BaseURL, url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(ref), safePath)
 	}
 
 	req, err := http.NewRequest("GET", urlStr, nil)
@@ -236,9 +245,9 @@ func (c *HTTPForgejoClient) GetPRFileContent(owner, repo, ref, filepath string) 
 func (c *HTTPForgejoClient) PostPRComment(owner, repo string, prNumber int, body string) error {
 	var urlStr string
 	if c.isGitHub() {
-		urlStr = fmt.Sprintf("%s/repos/%s/%s/issues/%d/comments", c.BaseURL, owner, repo, prNumber)
+		urlStr = fmt.Sprintf("%s/repos/%s/%s/issues/%d/comments", c.BaseURL, url.PathEscape(owner), url.PathEscape(repo), prNumber)
 	} else {
-		urlStr = fmt.Sprintf("%s/api/v1/repos/%s/%s/issues/%d/comments", c.BaseURL, owner, repo, prNumber)
+		urlStr = fmt.Sprintf("%s/api/v1/repos/%s/%s/issues/%d/comments", c.BaseURL, url.PathEscape(owner), url.PathEscape(repo), prNumber)
 	}
 
 	payload := map[string]string{"body": body}
@@ -265,9 +274,9 @@ type createReviewCommentReq struct {
 func (c *HTTPForgejoClient) PostPRInlineComment(owner, repo string, prNumber int, body, commitSHA, filepath string, line int) error {
 	var urlStr string
 	if c.isGitHub() {
-		urlStr = fmt.Sprintf("%s/repos/%s/%s/pulls/%d/comments", c.BaseURL, owner, repo, prNumber)
+		urlStr = fmt.Sprintf("%s/repos/%s/%s/pulls/%d/comments", c.BaseURL, url.PathEscape(owner), url.PathEscape(repo), prNumber)
 	} else {
-		urlStr = fmt.Sprintf("%s/api/v1/repos/%s/%s/pulls/%d/reviews/comments", c.BaseURL, owner, repo, prNumber)
+		urlStr = fmt.Sprintf("%s/api/v1/repos/%s/%s/pulls/%d/reviews/comments", c.BaseURL, url.PathEscape(owner), url.PathEscape(repo), prNumber)
 	}
 
 	payload := createReviewCommentReq{
@@ -298,7 +307,7 @@ func (c *HTTPForgejoClient) GetPRComments(owner, repo string, prNumber int) ([]P
 
 	if c.isGitHub() {
 		// GitHub issue comments
-		issueCommentsURL := fmt.Sprintf("%s/repos/%s/%s/issues/%d/comments", c.BaseURL, owner, repo, prNumber)
+		issueCommentsURL := fmt.Sprintf("%s/repos/%s/%s/issues/%d/comments", c.BaseURL, url.PathEscape(owner), url.PathEscape(repo), prNumber)
 		req, err := http.NewRequest("GET", issueCommentsURL, nil)
 		if err == nil {
 			if bytesResp, err := c.doRequest(req); err == nil {
@@ -310,7 +319,7 @@ func (c *HTTPForgejoClient) GetPRComments(owner, repo string, prNumber int) ([]P
 		}
 
 		// GitHub PR review comments (inline comments)
-		reviewCommentsURL := fmt.Sprintf("%s/repos/%s/%s/pulls/%d/comments", c.BaseURL, owner, repo, prNumber)
+		reviewCommentsURL := fmt.Sprintf("%s/repos/%s/%s/pulls/%d/comments", c.BaseURL, url.PathEscape(owner), url.PathEscape(repo), prNumber)
 		reqReview, errReview := http.NewRequest("GET", reviewCommentsURL, nil)
 		if errReview == nil {
 			if bytesResp, err := c.doRequest(reqReview); err == nil {
@@ -324,7 +333,7 @@ func (c *HTTPForgejoClient) GetPRComments(owner, repo string, prNumber int) ([]P
 	}
 
 	// Forgejo / Gitea: Fetch issue comments
-	issueCommentsURL := fmt.Sprintf("%s/api/v1/repos/%s/%s/issues/%d/comments", c.BaseURL, owner, repo, prNumber)
+	issueCommentsURL := fmt.Sprintf("%s/api/v1/repos/%s/%s/issues/%d/comments", c.BaseURL, url.PathEscape(owner), url.PathEscape(repo), prNumber)
 	req, err := http.NewRequest("GET", issueCommentsURL, nil)
 	if err != nil {
 		return nil, err
@@ -340,7 +349,7 @@ func (c *HTTPForgejoClient) GetPRComments(owner, repo string, prNumber int) ([]P
 	allComments = append(allComments, issueComments...)
 
 	// Forgejo / Gitea: Fetch review comments (inline file comments)
-	reviewCommentsURL := fmt.Sprintf("%s/api/v1/repos/%s/%s/pulls/%d/comments", c.BaseURL, owner, repo, prNumber)
+	reviewCommentsURL := fmt.Sprintf("%s/api/v1/repos/%s/%s/pulls/%d/comments", c.BaseURL, url.PathEscape(owner), url.PathEscape(repo), prNumber)
 	reqReview, errReview := http.NewRequest("GET", reviewCommentsURL, nil)
 	if errReview == nil {
 		if reviewBytes, err := c.doRequest(reqReview); err == nil {
